@@ -24,28 +24,20 @@ import (
 const shutdownTimeout = 20 * time.Second
 
 func main() {
-	backendURL := env("BACKEND_BASE_URL", "http://localhost:8080")
-	backendPublicURL := env("BACKEND_PUBLIC_URL", backendURL)
-	publicURL := env("MCP_PUBLIC_URL", "http://localhost:8087")
-	addr := env("LISTEN_ADDR", ":8087")
-	// Metrics get their own port so the public Service/ingress, which only
-	// targets LISTEN_ADDR, can never serve them. The scraper reaches this port
-	// on the pod IP directly.
-	metricsAddr := env("METRICS_ADDR", ":9090")
-	secret := os.Getenv("MCP_INTROSPECTION_SECRET")
-	if secret == "" {
-		log.Fatal("MCP_INTROSPECTION_SECRET is required")
+	cfg, err := loadSettings()
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	handler := server.New(server.Config{
-		BackendURL:       backendURL,
-		BackendPublicURL: backendPublicURL,
-		PublicURL:        publicURL,
-		Introspector:     auth.NewIntrospector(backendURL, secret),
+		BackendURL:       cfg.backendURL,
+		BackendPublicURL: cfg.backendPublicURL,
+		PublicURL:        cfg.publicURL,
+		Introspector:     auth.NewIntrospector(cfg.backendURL, cfg.introspectionSecret),
 	})
 
-	srv := &http.Server{Addr: addr, Handler: handler}
-	metricsSrv := &http.Server{Addr: metricsAddr, Handler: server.MetricsHandler()}
+	srv := &http.Server{Addr: cfg.addr, Handler: handler}
+	metricsSrv := &http.Server{Addr: cfg.metricsAddr, Handler: server.MetricsHandler()}
 
 	// Kubernetes sends SIGTERM and waits before SIGKILL. With no handler the Go
 	// runtime exits 143 immediately, which surfaces as an `Error` pod on every
@@ -57,13 +49,13 @@ func main() {
 
 	serveErr := make(chan error, 2)
 	go func() {
-		log.Printf("norviq-mcp listening on %s (backend=%s)", addr, backendURL)
+		log.Printf("norviq-mcp listening on %s (backend=%s)", cfg.addr, cfg.backendURL)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 		}
 	}()
 	go func() {
-		log.Printf("norviq-mcp metrics listening on %s", metricsAddr)
+		log.Printf("norviq-mcp metrics listening on %s", cfg.metricsAddr)
 		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 		}
@@ -91,11 +83,4 @@ func main() {
 		log.Printf("norviq-mcp metrics shutdown did not complete cleanly: %v", err)
 	}
 	log.Print("norviq-mcp stopped")
-}
-
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
