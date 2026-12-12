@@ -1,4 +1,8 @@
-.PHONY: build test run tidy docker hooks fmt lint
+.PHONY: build test run tidy docker hooks fmt lint nilaway
+
+# NilAway has no releases, so this is a commit. It is a tool, never a go.mod
+# dependency.
+NILAWAY_VERSION := v0.0.0-20261207123437-be94db5d41cc
 
 build:
 	go build ./...
@@ -23,6 +27,12 @@ fmt: ## Format Go sources with gofumpt
 
 lint: ## Run golangci-lint (same command the pre-commit hook and CI run)
 	golangci-lint run
+
+nilaway: ## Report possible nil panics
+	@# Findings (exit 3) do not fail it, because NilAway has false positives; a
+	@# crash or an out-of-memory kill does.
+	GOBIN=$(CURDIR)/bin go install go.uber.org/nilaway/cmd/nilaway@$(NILAWAY_VERSION)
+	bin/nilaway -test=false -include-pkgs=$$(go list -m) ./... || [ $$? -eq 3 ]
 
 catalog-snapshot: ## Refresh internal/tools/testdata/action-catalog.json from a backend
 	@# The Go tool structs are hand-written against the same API the backend's
