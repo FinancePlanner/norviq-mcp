@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/Netflix/go-env v0.1.2
-	github.com/modelcontextprotocol/go-sdk v1.7.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	go.uber.org/goleak v1.3.0
 )
 
