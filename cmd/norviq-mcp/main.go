@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -49,7 +50,11 @@ func main() {
 
 	serveErr := make(chan error, 2)
 	go func() {
-		log.Printf("norviq-mcp listening on %s (backend=%s)", cfg.addr, cfg.backendURL)
+		// gomaxprocs is what the runtime took from the container's CPU limit. The
+		// two variables are logged because either can override it.
+		procs := runtime.GOMAXPROCS(0) //nolint:forbidigo // 0 reads the value, it sets nothing
+		log.Printf("norviq-mcp listening on %s (backend=%s gomaxprocs=%d GOMAXPROCS=%q GODEBUG=%q)",
+			cfg.addr, cfg.backendURL, procs, os.Getenv("GOMAXPROCS"), os.Getenv("GODEBUG"))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 		}
