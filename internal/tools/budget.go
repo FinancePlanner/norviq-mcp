@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/FinancePlanner/norviq-mcp/internal/api"
@@ -177,31 +179,39 @@ func registerBudget(s *mcp.Server, client *api.Client, principal *auth.Principal
 		return textResult("Created budget item:\n"+string(out), false), nil, nil
 	})
 
-	type updateItemArgs struct {
-		ID string `json:"id" jsonschema:"budget item UUID"`
-		budgetItemArgs
+	// It reads the item before writing, and the backend does not treat
+	// budget:write as implying budget:read.
+	if principal.Scopes["budget:read"] {
+		type updateItemArgs struct {
+			ID string `json:"id" jsonschema:"budget item UUID"`
+			budgetItemArgs
+		}
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "update_budget_item",
+			Description: "Propose changing a planned budget item. Category, alert threshold and linked goal or portfolio stay as they are; a share of income becomes a fixed amount when planned_amount changes. Requires MCP form confirmation.",
+		}, func(ctx context.Context, req *mcp.CallToolRequest, args updateItemArgs) (*mcp.CallToolResult, any, error) {
+			confirmed, pending, err := confirmMutation(req, fmt.Sprintf("Replace budget item %q with the proposed values?", args.ID))
+			if err != nil {
+				return fail(err), nil, nil
+			}
+			if pending != nil {
+				return pending, nil, nil
+			}
+			if !confirmed {
+				return textResult("Budget item update was not confirmed.", false), nil, nil
+			}
+			request, err := budgetItemUpdate(ctx, client, args.ID, args.budgetItemArgs)
+			if err != nil {
+				return fail(err), nil, nil
+			}
+			updated, err := client.UpdateBudgetItem(ctx, args.ID, request)
+			if err != nil {
+				return fail(err), nil, nil
+			}
+			out, _ := json.MarshalIndent(updated, "", "  ")
+			return textResult("Updated budget item:\n"+string(out), false), nil, nil
+		})
 	}
-	mcp.AddTool(s, &mcp.Tool{
-		Name:        "update_budget_item",
-		Description: "Propose replacing a planned budget item. Requires MCP form confirmation.",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args updateItemArgs) (*mcp.CallToolResult, any, error) {
-		confirmed, pending, err := confirmMutation(req, fmt.Sprintf("Replace budget item %q with the proposed values?", args.ID))
-		if err != nil {
-			return fail(err), nil, nil
-		}
-		if pending != nil {
-			return pending, nil, nil
-		}
-		if !confirmed {
-			return textResult("Budget item update was not confirmed.", false), nil, nil
-		}
-		updated, err := client.UpdateBudgetItem(ctx, args.ID, budgetItemRequest(args.budgetItemArgs))
-		if err != nil {
-			return fail(err), nil, nil
-		}
-		out, _ := json.MarshalIndent(updated, "", "  ")
-		return textResult("Updated budget item:\n"+string(out), false), nil, nil
-	})
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "delete_budget_item",
@@ -234,4 +244,57 @@ func budgetItemRequest(args budgetItemArgs) api.BudgetItemRequest {
 		SplitMode:        args.SplitMode,
 		UserSharePercent: args.UserSharePercent,
 	}
+}
+
+// budgetItemUpdate is the whole item with the change in it. An item that cannot
+// be read is an error: sending the arguments alone would clear the rest.
+func budgetItemUpdate(ctx context.Context, client *api.Client, id string, args budgetItemArgs) (api.BudgetItemRequest, error) {
+	items, err := client.ListBudgetItems(ctx)
+	if err != nil {
+		return api.BudgetItemRequest{}, err
+	}
+	i := slices.IndexFunc(items, func(item api.BudgetItem) bool { return strings.EqualFold(item.ID, id) })
+	if i < 0 {
+		return api.BudgetItemRequest{}, fmt.Errorf("budget item %q was not found", id)
+	}
+	stored := items[i].BudgetItemRequest
+	updated := stored
+	updated.Title, updated.Pillar = args.Title, args.Pillar
+	updated.SplitMode, updated.UserSharePercent = args.SplitMode, args.UserSharePercent
+
+	// An amount that comes back rounded to the cent was not meant as a change.
+	isNew := math.Abs(args.PlannedAmount-stored.PlannedAmount) > 0.005
+	if isNew {
+		updated.PlannedAmount = args.PlannedAmount
+	}
+	if stored.TargetType != api.BudgetTargetPercentageIncome {
+		return updated, nil
+	}
+	income, err := budgetNetSalary(ctx, client, stored.SnapshotID)
+	if err != nil {
+		return api.BudgetItemRequest{}, err
+	}
+	// The same rule as the iPhone app: when the percentage would give another
+	// amount than this one, the item becomes a fixed one.
+	tolerance := 0.01
+	if isNew {
+		tolerance = 0.000_001
+	}
+	if p := stored.IncomePercentage; p == nil || math.Abs(income**p/100-updated.PlannedAmount) > tolerance {
+		updated.TargetType, updated.IncomePercentage = api.BudgetTargetFixed, nil
+	}
+	return updated, nil
+}
+
+func budgetNetSalary(ctx context.Context, client *api.Client, snapshotID string) (float64, error) {
+	snapshots, err := client.ListBudgetSnapshots(ctx, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	for _, snapshot := range snapshots {
+		if strings.EqualFold(snapshot.ID, snapshotID) {
+			return snapshot.NetSalary, nil
+		}
+	}
+	return 0, fmt.Errorf("the budget of this item (%q) was not found", snapshotID)
 }

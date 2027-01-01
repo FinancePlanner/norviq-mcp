@@ -22,23 +22,36 @@ type BudgetSnapshotRequest struct {
 }
 
 type BudgetItem struct {
-	ID               string  `json:"id"`
-	SnapshotID       string  `json:"snapshotId"`
-	Title            string  `json:"title"`
-	PlannedAmount    float64 `json:"plannedAmount"`
-	Pillar           string  `json:"pillar"`
-	SplitMode        string  `json:"splitMode"`
-	UserSharePercent float64 `json:"userSharePercent"`
+	ID string `json:"id"`
+	BudgetItemRequest
 }
 
+// BudgetItemRequest is a whole item. The backend replaces an item with what it
+// receives and clears every field that is missing, so a change starts from the
+// item as it is.
 type BudgetItemRequest struct {
-	SnapshotID       string  `json:"snapshotId"`
-	Title            string  `json:"title"`
-	PlannedAmount    float64 `json:"plannedAmount"`
-	Pillar           string  `json:"pillar"`
-	SplitMode        string  `json:"splitMode"`
-	UserSharePercent float64 `json:"userSharePercent"`
+	SnapshotID                 string   `json:"snapshotId"`
+	Title                      string   `json:"title"`
+	PlannedAmount              float64  `json:"plannedAmount"`
+	Pillar                     string   `json:"pillar"`
+	SplitMode                  string   `json:"splitMode"`
+	UserSharePercent           float64  `json:"userSharePercent"`
+	CategoryID                 *string  `json:"categoryId,omitempty"`
+	TargetType                 string   `json:"targetType,omitempty"`
+	IncomePercentage           *float64 `json:"incomePercentage,omitempty"`
+	ThresholdOverride          *float64 `json:"thresholdOverride,omitempty"`
+	AllocationKind             string   `json:"allocationKind,omitempty"`
+	ReallocationEligible       bool     `json:"reallocationEligible"`
+	DestinationFinancialGoalID *string  `json:"destinationFinancialGoalId,omitempty"`
+	DestinationPortfolioListID *string  `json:"destinationPortfolioListId,omitempty"`
 }
+
+// Target types of a budget item. The backend works the amount of a percentage
+// item out from the month's income and ignores the amount it is sent.
+const (
+	BudgetTargetFixed            = "fixed"
+	BudgetTargetPercentageIncome = "percentageIncome"
+)
 
 type RecurringExpense struct {
 	ID               string  `json:"id"`
