@@ -1,5 +1,5 @@
 # Build
-FROM golang:1.27.3 AS build
+FROM golang:1.27.5 AS build
 WORKDIR /src
 COPY --link go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
